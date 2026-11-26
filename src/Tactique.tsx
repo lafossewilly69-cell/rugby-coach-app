@@ -4,10 +4,12 @@ import { useClub, texteSur, fondBande } from './club';
 import { IC } from './icones';
 import Curseurs from './Curseurs';
 import { RAYON_POINTE, pointesLibres } from './fleches';
+import { chemin, pointSur, angleFin, distanceChemin, courbePar, trajetLibre, facteurDuree } from './trajet';
+import { SYSTEMES, SimResultat, simulerDefense, dessinerSim, libelleStatut, couleurStatut } from './simDefense';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 
 type Joueur = { id: string; x: number; y: number; numero: number; equipe: 'nous' | 'eux' };
-type Fleche = { id: string; x1: number; y1: number; x2: number; y2: number; cibleId?: string; estBallon?: boolean; ordre: number };
+type Fleche = { id: string; x1: number; y1: number; x2: number; y2: number; cibleId?: string; estBallon?: boolean; ordre: number; pts?: { x: number; y: number }[] };
 type Schema = { id: string; nom: string; joueurs: Joueur[]; fleches: Fleche[]; ballon: {x:number,y:number}; tailles?: {joueurs:number;ballon:number}; etapes?: Etape[] };
 type Etape = { id: string; nom: string; joueurs: Joueur[]; ballon: {x:number,y:number}; fleches: Fleche[] };
 
@@ -72,8 +74,11 @@ function miniature(e:{joueurs:Joueur[];ballon:{x:number;y:number};fleches:Fleche
   e.fleches.forEach(f=>{
     const col=f.estBallon?'#ff9800':'#ffeb3b';
     ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=4;
-    ctx.beginPath();ctx.moveTo(f.x1,f.y1);ctx.lineTo(f.x2,f.y2);ctx.stroke();
-    const a=Math.atan2(f.y2-f.y1,f.x2-f.x1);
+    const ch=chemin(f);
+    ctx.beginPath();ctx.moveTo(ch[0].x,ch[0].y);
+    for(let q=1;q<ch.length;q++)ctx.lineTo(ch[q].x,ch[q].y);
+    ctx.stroke();
+    const a=angleFin(f);
     ctx.beginPath();ctx.moveTo(f.x2,f.y2);
     ctx.lineTo(f.x2-18*Math.cos(a-0.4),f.y2-18*Math.sin(a-0.4));
     ctx.lineTo(f.x2-18*Math.cos(a+0.4),f.y2-18*Math.sin(a+0.4));
@@ -88,6 +93,8 @@ function miniature(e:{joueurs:Joueur[];ballon:{x:number;y:number};fleches:Fleche
   ctx.fillStyle='#c8860a';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();
   return c.toDataURL('image/jpeg',0.7);
 }
+
+let simTimer: number | null = null;
 
 const aSuite=(f:Fleche,fs:Fleche[])=>fs.some(g=>g.id!==f.id&&!!g.estBallon===!!f.estBallon&&Math.hypot(g.x1-f.x2,g.y1-f.y2)<2);
 
@@ -131,6 +138,8 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   const histRef=useRef<Snap[]>([]);
   const futurRef=useRef<Snap[]>([]);
   const aBougeRef=useRef(false);
+  const traceRef=useRef<{x:number;y:number}[]>([]);
+  const poigneeRef=useRef<string|null>(null);
   const [nbHist,setNbHist]=useState({h:0,f:0});
   const [minis,setMinis]=useState<Record<string,string>>({});
   useEffect(()=>{
@@ -163,21 +172,33 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
     fs.forEach(f=>{ctx.globalAlpha=aSuite(f,fs)?0.3:1;
       ctx.strokeStyle=f.estBallon?'#ff9800':'#ffeb3b';
       ctx.lineWidth=2.5;ctx.setLineDash([]);
-      ctx.beginPath();ctx.moveTo(f.x1,f.y1);ctx.lineTo(f.x2,f.y2);ctx.stroke();
-      const angle=Math.atan2(f.y2-f.y1,f.x2-f.x1);
+      const ch=chemin(f);
+      ctx.beginPath();ctx.moveTo(ch[0].x,ch[0].y);
+      for(let q=1;q<ch.length;q++)ctx.lineTo(ch[q].x,ch[q].y);
+      ctx.stroke();
+      const angle=angleFin(f);
       ctx.fillStyle=f.estBallon?'#ff9800':'#ffeb3b';
       ctx.beginPath();ctx.moveTo(f.x2,f.y2);
       ctx.lineTo(f.x2-12*Math.cos(angle-0.4),f.y2-12*Math.sin(angle-0.4));
       ctx.lineTo(f.x2-12*Math.cos(angle+0.4),f.y2-12*Math.sin(angle+0.4));
       ctx.closePath();ctx.fill();
       // Numéro d'ordre sur la flèche
-      const mx=(f.x1*0.3+f.x2*0.7),my=(f.y1*0.3+f.y2*0.7);
+      const pm=pointSur(f,0.7),mx=pm.x,my=pm.y;
       ctx.fillStyle='white';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
       ctx.beginPath();ctx.arc(mx,my,8,0,Math.PI*2);
       ctx.fillStyle=f.estBallon?'#e67e22':'#b7950b';ctx.fill();
       ctx.fillStyle='white';ctx.fillText(String(f.ordre),mx,my);
     });
-    ctx.globalAlpha=1;js.forEach(j=>{
+    ctx.globalAlpha=1;
+    if(outilRef.current==='deplacer'){
+      fs.forEach(f=>{
+        const h=pointSur(f,0.5);
+        ctx.beginPath();ctx.arc(h.x,h.y,7,0,Math.PI*2);
+        ctx.fillStyle='white';ctx.fill();
+        ctx.strokeStyle=f.estBallon?'#e67e22':'#b7950b';ctx.lineWidth=2;ctx.stroke();
+      });
+    }
+    js.forEach(j=>{
       ctx.beginPath();ctx.arc(j.x,j.y,13*taillesRef.current.joueurs,0,Math.PI*2);
       ctx.fillStyle=j.equipe==='nous'?'#1a5276':'#e74c3c';
       ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=1.5;ctx.stroke();
@@ -201,19 +222,18 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
     return {x:(cx-r.left)*(W/r.width),y:(cy-r.top)*(H/r.height)};
   };
   const trouverJoueur=(x:number,y:number)=>joueursRef.current.find(j=>Math.hypot(j.x-x,j.y-y)<Math.max(16,13*taillesRef.current.joueurs+4))||null;
-  const trouverFleche=(x:number,y:number)=>flechesRef.current.find(f=>{
-    const len=Math.hypot(f.x2-f.x1,f.y2-f.y1);
-    if(len<1)return false;
-    const d=Math.abs((f.y2-f.y1)*x-(f.x2-f.x1)*y+f.x2*f.y1-f.y2*f.x1)/len;
-    return d<14&&Math.hypot(x-f.x1,y-f.y1)+Math.hypot(x-f.x2,y-f.y2)<len+25;
-  })||null;
+  const trouverFleche=(x:number,y:number)=>flechesRef.current.find(f=>distanceChemin(f,x,y)<14)||null;
 
   const handleStart=(x:number,y:number)=>{
+    if(simActifRef.current)return;
+    traceRef.current=[];
     const o=outilRef.current;
     const j=trouverJoueur(x,y);
     const ballonProche=Math.hypot(x-ballonRef.current.x,y-ballonRef.current.y)<Math.max(16,9*taillesRef.current.ballon+6);
     if(o==='deplacer'){
-      if(j){pousserHist();aBougeRef.current=false;dragRef.current=j.id;offsetRef.current={x:x-j.x,y:y-j.y};}
+      const ph=poigneeProche(x,y);
+      if(ph){pousserHist();aBougeRef.current=false;poigneeRef.current=ph.id;}
+      else if(j){pousserHist();aBougeRef.current=false;dragRef.current=j.id;offsetRef.current={x:x-j.x,y:y-j.y};}
       else if(ballonProche){pousserHist();aBougeRef.current=false;dragBallonRef.current=true;}
     } else if(o==='fleche'){
       // Chercher pointe de flèche proche
@@ -232,8 +252,13 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   };
 
   const handleMove=(x:number,y:number)=>{
-    if(dragRef.current||dragBallonRef.current)aBougeRef.current=true;
-    if(dragRef.current){
+    if(dragRef.current||dragBallonRef.current||poigneeRef.current)aBougeRef.current=true;
+    if(poigneeRef.current){
+      const id=poigneeRef.current;
+      setFleches(fs=>{const u=fs.map(f=>f.id===id?{...f,pts:courbePar(f,{x,y})}:f);flechesRef.current=u;draw(joueursRef.current,u,ballonRef.current);return u;});
+    } else if(debutRef.current&&(outilRef.current==='fleche'||outilRef.current==='fleche_ballon')){
+      apercu(x,y);
+    } else if(dragRef.current){
       setJoueurs(js=>{const u=js.map(j=>j.id===dragRef.current?{...j,x:x-offsetRef.current.x,y:y-offsetRef.current.y}:j);joueursRef.current=u;draw(u,flechesRef.current,ballonRef.current);return u;});
     } else if(dragBallonRef.current){
       setBallon({x,y});ballonRef.current={x,y};draw(joueursRef.current,flechesRef.current,{x,y});
@@ -242,22 +267,22 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
 
   const handleEnd=(x:number,y:number)=>{
     const o=outilRef.current;
-    if((dragRef.current||dragBallonRef.current)&&!aBougeRef.current){histRef.current=histRef.current.slice(0,-1);setNbHist({h:histRef.current.length,f:futurRef.current.length});}
+    if((dragRef.current||dragBallonRef.current||poigneeRef.current)&&!aBougeRef.current){histRef.current=histRef.current.slice(0,-1);setNbHist({h:histRef.current.length,f:futurRef.current.length});}
     if((o==='fleche'||o==='fleche_ballon')&&debutRef.current){
       if(Math.hypot(x-debutRef.current.x,y-debutRef.current.y)>15){
-        const nf:Fleche={id:Date.now().toString(),x1:debutRef.current.x,y1:debutRef.current.y,x2:x,y2:y,cibleId:debutRef.current.cibleId,estBallon:debutRef.current.estBallon,ordre:prochainOrdreVal};
+        const nf:Fleche={id:Date.now().toString(),x1:debutRef.current.x,y1:debutRef.current.y,x2:x,y2:y,cibleId:debutRef.current.cibleId,estBallon:debutRef.current.estBallon,ordre:prochainOrdreVal,pts:trajetLibre({x:debutRef.current.x,y:debutRef.current.y},traceRef.current,{x,y})};
         pousserHist();setFleches(fs=>{const u=[...fs,nf];flechesRef.current=u;draw(joueursRef.current,u,ballonRef.current);return u;});
       }
       debutRef.current=null;
     }
-    dragRef.current=null;dragBallonRef.current=false;
+    dragRef.current=null;dragBallonRef.current=false;poigneeRef.current=null;
   };
 
   const onTS=(e:React.TouchEvent)=>{
     e.preventDefault();
     if(e.touches.length>=2){
-      if((dragRef.current||dragBallonRef.current)&&!aBougeRef.current){histRef.current=histRef.current.slice(0,-1);setNbHist({h:histRef.current.length,f:futurRef.current.length});}
-      dragRef.current=null;dragBallonRef.current=false;debutRef.current=null;
+      if((dragRef.current||dragBallonRef.current||poigneeRef.current)&&!aBougeRef.current){histRef.current=histRef.current.slice(0,-1);setNbHist({h:histRef.current.length,f:futurRef.current.length});}
+      dragRef.current=null;dragBallonRef.current=false;debutRef.current=null;poigneeRef.current=null;
       const a=e.touches[0],b=e.touches[1];
       const r=cadreRef.current!.getBoundingClientRect();
       gestRef.current={d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)||1,cx:(a.clientX+b.clientX)/2-r.left,cy:(a.clientY+b.clientY)/2-r.top,z:camRef.current.z,x:camRef.current.x,y:camRef.current.y};
@@ -292,6 +317,7 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   const onMU=(e:React.MouseEvent)=>{const p=getPos(e.clientX,e.clientY);handleEnd(p.x,p.y);};
 
   const partager=async()=>{
+    fermerSim();
     const c=canvas.current;
     if(!c||anime||enreg||!aDesFleches)return;
     const W2=c.width-(c.width%2),H2=c.height-(c.height%2);
@@ -351,6 +377,7 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   };
   const animer=()=>{
     if(anime)return;
+    fermerSim();
     const maj=etapesSynchro();
     if(maj.every(e=>e.fleches.length===0))return;
     setAnime(true);
@@ -387,16 +414,20 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
         if(ordreActuel>maxOrdre){suivante();return;}
         const fOrdre=flechesSnap.filter(f=>f.ordre===ordreActuel);
         if(fOrdre.length===0){ordreActuel++;animeOrdre();return;}
-        let step=0;const steps=Math.max(6,Math.round(40/vitesseRef.current));
+        let step=0;
+        const base=Math.max(6,Math.round(40/vitesseRef.current));
+        const dur=(f:Fleche)=>base*facteurDuree(f);
+        let steps=base;
+        for(let q=0;q<fOrdre.length;q++)steps=Math.max(steps,Math.ceil(dur(fOrdre[q])));
         const iv=setInterval(()=>{
-          step++;const t=step/steps;
+          step++;
           const newJ=curJoueurs.map(j=>{
             const f=fOrdre.find(f=>f.cibleId===j.id);
-            if(f)return {...j,x:f.x1+(f.x2-f.x1)*t,y:f.y1+(f.y2-f.y1)*t};
+            if(f){const p=pointSur(f,Math.min(1,step/dur(f)));return {...j,x:p.x,y:p.y};}
             return j;
           });
           const fb=fOrdre.find(f=>f.estBallon);
-          const newBal=fb?{x:fb.x1+(fb.x2-fb.x1)*t,y:fb.y1+(fb.y2-fb.y1)*t}:curBal;
+          const newBal=fb?pointSur(fb,Math.min(1,step/dur(fb))):curBal;
           setJoueurs(newJ);joueursRef.current=newJ;
           setBallon(newBal);ballonRef.current=newBal;
           draw(newJ,[],newBal);
@@ -474,6 +505,74 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
     chargerEtape(liste[0]);
     setSchemaCourantId(null);setNomNouv('');viderHist();
     poserCam({z:1,x:0,y:0});
+  };
+
+  const [simRes,setSimRes]=useState<SimResultat[]|null>(null);
+  const [simLect,setSimLect]=useState<{k:number;i:number}|null>(null);
+  const simActifRef=useRef(false);
+  const simCanvas=useRef<HTMLCanvasElement>(null);
+  useEffect(()=>{
+    const c=simCanvas.current;
+    if(!c||!simLect||!simRes)return;
+    const ctx=c.getContext('2d');
+    if(!ctx)return;
+    const res=simRes[simLect.k];
+    dessinerSim(ctx,dessinerTerrain,res.frames[simLect.i],res,simLect.i,tailles);
+  },[simLect,simRes,tailles]);
+  useEffect(()=>()=>{if(simTimer!==null){window.clearInterval(simTimer);simTimer=null;}},[]);
+  const fermerSim=()=>{
+    if(simTimer!==null){window.clearInterval(simTimer);simTimer=null;}
+    simActifRef.current=false;
+    setSimLect(null);
+  };
+  const lancerSimulation=()=>{
+    if(anime||enreg)return;
+    fermerSim();
+    const maj=etapesSynchro();
+    if(maj.every(e=>e.fleches.length===0)||!maj[0].joueurs.some(j=>j.equipe==='nous')){alert('Ajoute des joueurs alliés (bleus) et au moins une flèche pour simuler la défense');return;}
+    setSimRes(SYSTEMES.map(s=>simulerDefense(maj,s.id)));
+  };
+  const voirSim=(k:number)=>{
+    if(!simRes||anime||enreg)return;
+    fermerSim();
+    const res=simRes[k];
+    simActifRef.current=true;
+    let pos=0;
+    setSimLect({k,i:0});
+    simTimer=window.setInterval(()=>{
+      pos+=0.5*vitesseRef.current;
+      const i=Math.min(res.frames.length-1,Math.floor(pos));
+      setSimLect({k,i});
+      if(i>=res.frames.length-1&&simTimer!==null){window.clearInterval(simTimer);simTimer=null;}
+    },25);
+  };
+
+  const poigneeProche=(x:number,y:number):Fleche|null=>{
+    const fs=flechesRef.current;
+    let r:Fleche|null=null;
+    let dm=14;
+    for(let k=0;k<fs.length;k++){
+      const h=pointSur(fs[k],0.5);
+      const d=Math.hypot(h.x-x,h.y-y);
+      if(d<dm){dm=d;r=fs[k];}
+    }
+    return r;
+  };
+  const apercu=(x:number,y:number)=>{
+    const d=debutRef.current;
+    if(!d)return;
+    const tr=traceRef.current;
+    const l=tr[tr.length-1];
+    if(!l||Math.hypot(x-l.x,y-l.y)>4)tr.push({x,y});
+    draw(joueursRef.current,flechesRef.current,ballonRef.current);
+    const ctx=canvas.current?canvas.current.getContext('2d'):null;
+    if(!ctx)return;
+    ctx.save();
+    ctx.strokeStyle=outilRef.current==='fleche_ballon'?'#ff9800':'#ffeb3b';
+    ctx.lineWidth=2.5;ctx.setLineDash([6,5]);
+    ctx.beginPath();ctx.moveTo(d.x,d.y);
+    for(let q=0;q<tr.length;q++)ctx.lineTo(tr[q].x,tr[q].y);
+    ctx.stroke();ctx.restore();
   };
 
   const etapesSynchro=():Etape[]=>etapesRef.current.map((e,i)=>i===etapeIdxRef.current?{...e,joueurs:joueursRef.current.map(j=>({...j})),ballon:{...ballonRef.current},fleches:flechesRef.current.map(f=>({...f}))}:e);
@@ -602,6 +701,8 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   const lg=(extra:React.CSSProperties={}):React.CSSProperties=>large?{width:'100%',justifyContent:'flex-start',...extra}:extra;
   const grise=(d:boolean):React.CSSProperties=>d?{opacity:0.45,cursor:'not-allowed'}:{};
   const sep:React.CSSProperties={marginTop:10,paddingTop:10,borderTop:'1px solid #e5eaee'};
+  const simMeilleur=simRes?simRes.reduce((b,r,k)=>(r.score>simRes[b].score?k:b),0):0;
+  const simEgal=simRes?simRes.every(r=>Math.abs(r.score-simRes[0].score)<0.5):true;
 
   return(
     <div style={{fontFamily:'sans-serif',maxWidth:large?1400:820,margin:'0 auto',padding:12,backgroundColor:'#f5f5f5',minHeight:'100vh',boxSizing:'border-box'}}>
@@ -674,12 +775,13 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
               <button style={{...btn('#555'),minHeight:38,...grise(nbHist.f===0||anime||enreg)}} onClick={retablir} disabled={nbHist.f===0||anime||enreg}>↷ Rétablir</button>
             </div>
             <div ref={cadreRef} style={{overflow:'hidden',borderRadius:12,touchAction:'none',position:'relative'}}>
-              <div style={{transform:'translate('+cam.x+'px,'+cam.y+'px) scale('+cam.z+')',transformOrigin:'0 0'}}>
+              <div style={{transform:'translate('+cam.x+'px,'+cam.y+'px) scale('+cam.z+')',transformOrigin:'0 0',position:'relative'}}>
                 <canvas ref={canvas} width={W} height={H}
                   style={{width:'100%',borderRadius:12,cursor:outil==='deplacer'?'grab':'crosshair',touchAction:'none',display:'block'}}
                   onMouseDown={onMD} onMouseMove={onMM} onMouseUp={onMU}
                   onTouchStart={onTS} onTouchMove={onTM} onTouchEnd={onTE}
                 />
+                {simLect&&<canvas ref={simCanvas} width={W} height={H} style={{position:'absolute',left:0,top:0,width:'100%',height:'100%',borderRadius:12,pointerEvents:'none'}}/>}
               </div>
             </div>
             <div style={{fontSize:12,color:'#5b6b64',marginTop:6}}>
@@ -698,6 +800,34 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
             {videoPrete
               ? <button style={{...btn('#25d366'),minHeight:48}} onClick={envoyer}>{IC.partager}Envoyer la vidéo</button>
               : <button style={{...btn('#25d366'),minHeight:48,...grise(anime||enreg||!aDesFleches)}} onClick={partager} disabled={anime||enreg||!aDesFleches}>{enreg?'Enregistrement…':<>{IC.partager}Exporter la vidéo</>}</button>}
+          </div>
+
+          <div style={{...panneau,marginTop:12}}>
+            <div style={titrePanneau}>Simulateur de défenses</div>
+            <div style={{fontSize:12,color:'#5b6b64',marginBottom:8}}>Le simulateur crée autant de défenseurs que d'attaquants, aux mêmes postes (même numéro), et les fait jouer contre ta combinaison. Tes joueurs adverses placés ne sont pas utilisés. Relance la simulation après chaque modification.</div>
+            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              <button style={{...btn('#8e44ad'),minHeight:44,...grise(anime||enreg||!aDesFleches)}} onClick={lancerSimulation} disabled={anime||enreg||!aDesFleches}>Simuler les défenses</button>
+              {simLect&&<button style={{...btn('#555'),minHeight:44}} onClick={fermerSim}>Fermer la simulation</button>}
+            </div>
+            {simRes&&(
+              <div style={{marginTop:10}}>
+                {!simEgal&&<div style={{fontSize:14,color:'#14211c',marginBottom:8}}>Ta combinaison passe le mieux contre la défense <strong>{simRes[simMeilleur].nom}</strong>.</div>}
+                <div style={{display:'flex',flexDirection:large?'row':'column',gap:8}}>
+                  {simRes.map((r,k)=>(
+                    <div key={r.id} style={{flex:1,border:'2px solid '+(simLect&&simLect.k===k?club.couleur:'#dde4ea'),borderRadius:12,padding:10}}>
+                      <div style={{fontWeight:700,color:'#14211c',fontSize:15}}>{r.nom}</div>
+                      <div style={{fontWeight:700,margin:'4px 0',color:couleurStatut(r)}}>{libelleStatut(r)}</div>
+                      <div style={{fontSize:13,color:'#33423b',lineHeight:1.6}}>
+                        Défenseurs battus : <strong>{r.nbBattus}</strong><br/>
+                        Terrain gagné : <strong>{(r.gain>0?'+':'')+r.gain+' m'}</strong><br/>
+                        {r.intervalle&&r.intervalle.m>=2?<>Espace ouvert : <strong>{r.intervalle.m+' m'}</strong></>:<>Aucun espace exploitable</>}
+                      </div>
+                      <button style={{...btn('#3498db'),minHeight:40,marginTop:8,...grise(anime||enreg)}} onClick={()=>voirSim(k)} disabled={anime||enreg}>▶ Voir</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
