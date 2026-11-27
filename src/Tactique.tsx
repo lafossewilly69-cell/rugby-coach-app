@@ -1,5 +1,5 @@
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
-import { useCloud } from './useCloud';
+import { useTactiques } from './useTactiques';
 import { useClub, texteSur, fondBande } from './club';
 import { IC } from './icones';
 import Curseurs from './Curseurs';
@@ -112,7 +112,7 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   const [enreg,setEnreg]=useState(false);
   const [videoPrete,setVideoPrete]=useState<File|null>(null);
   const finAnimRef=useRef<(()=>void)|null>(null);
-  const [schemas, setSchemas] = useCloud<Schema[]>('rugby-schemas', []);
+  const { liste: schemas, enregistrer, supprimer } = useTactiques<Schema>();
   const [schemaCourantId,setSchemaCourantId]=useState<string|null>(null);
   const [etapes,setEtapes]=useState<Etape[]>([{id:'e1',nom:'Mise en place',joueurs:[],ballon:{x:205,y:260},fleches:[]}]);
   const [etapeIdx,setEtapeIdx]=useState(0);
@@ -644,9 +644,8 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
     if(!nomNouv.trim()){alert('Donne un nom à la tactique avant de l\'enregistrer');return;}
     const maj=etapesSynchro();
     const s:Schema=JSON.parse(JSON.stringify({id:schemaCourantId||Date.now().toString(),nom:nomNouv.trim(),joueurs:maj[0].joueurs,fleches:maj[0].fleches,ballon:maj[0].ballon,tailles:{...taillesRef.current},etapes:maj}));
-    const nouv=schemas.some(x=>x.id===s.id)?schemas.map(x=>x.id===s.id?s:x):[...schemas,s];
     setSchemaCourantId(s.id);
-    setSchemas(nouv);
+    enregistrer(s);
     setOkMsg(true);setTimeout(()=>setOkMsg(false),2000);
   };
 
@@ -664,8 +663,7 @@ export default function Tactique({ onRetour }: { onRetour: () => void }) {
   };
 
   const supprimerSchema=(id:string)=>{
-    const nouv=schemas.filter(s=>s.id!==id);
-    setSchemas(nouv);
+    supprimer(id);
   };
 
   const btn=(c:string,actif=false)=>{
